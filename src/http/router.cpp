@@ -47,7 +47,7 @@ Response StorageResponse(const storage::Result& result) {
             } 
             return JsonResponse(200, ItemToJson(*result.item)); 
         case storage::Status::NotFound: 
-            return ErrorResponse(404, "Item not found"); 
+            return ErrorResponse(404, "Not Found"); 
         case storage::Status::Conflict: 
             return ErrorResponse(409, "Version conflict"); 
         case storage::Status::Overflow: 
@@ -222,7 +222,7 @@ Response Router::DispatchItems(const Request& request) const {
         } 
         return HandleItem(request, id, increment); 
     } catch (const Json::exception&) { 
-        return ErrorResponse(400, "Invalid JSON or missing required field"); 
+        return ErrorResponse(400, "Invalid JSON"); 
     } catch (const std::invalid_argument& error) { 
         return ErrorResponse(400, error.what()); 
     } catch (const std::exception&) { 
@@ -263,14 +263,14 @@ Response Router::HandleItem(const Request& request, unsigned int id,
     if (request.method == "GET") { 
         const auto item = storage_.Get(id); 
         if (!item) { 
-            return ErrorResponse(404, "Item not found"); 
+            return ErrorResponse(404, "Not Found"); 
         } 
         return JsonResponse(200, ItemToJson(*item)); 
     } 
     if (request.method == "DELETE") { 
         if (!storage_.Delete(id)) { 
-            return ErrorResponse(404, "Item not found"); 
-        } 
+            return ErrorResponse(404, "Not Found"); 
+        }
         Response response; 
         response.status = 204; 
         return response; 
