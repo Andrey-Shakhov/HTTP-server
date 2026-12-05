@@ -1,0 +1,19 @@
+info:
+  name: method not allowed
+  type: http
+  seq: 14
+
+http:
+  method: DELETE
+  url: http://localhost:8080/health
+  headers:
+    - name: Connection
+      value: close
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
