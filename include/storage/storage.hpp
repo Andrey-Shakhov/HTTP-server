@@ -18,10 +18,10 @@ public:
   std::optional<Item> Get(unsigned int id) const;
   std::vector<Item> List(std::size_t offset = 0, std::size_t limit = 100) const;
   Result Update(unsigned int id, std::optional<std::string> name,
-                std::optional<unsigned int> value,
+                std::optional<int> value, 
                 std::optional<unsigned int> version = std::nullopt);
   bool Delete(unsigned int id);
-  Result Increment(unsigned int id, unsigned int delta);
+  Result Increment(unsigned int id, int delta); 
 
 private:
   mutable std::mutex mutex_;

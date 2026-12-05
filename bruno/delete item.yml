@@ -1,0 +1,19 @@
+info:
+  name: delete item
+  type: http
+  seq: 11
+
+http:
+  method: DELETE
+  url: http://localhost:8080/items/1
+  headers:
+    - name: Connection
+      value: close
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
