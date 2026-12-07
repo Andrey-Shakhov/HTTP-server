@@ -31,7 +31,7 @@ void InstallSignalHandler() {
 bool SendAll(int fd, const std::string &data) {
   std::size_t sent = 0;
   while (sent < data.size()) {
-    const ssize_t count = send(fd, data.data() + sent, data.size() - sent, 0);
+    const ssize_t count = send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
     if (count > 0)
       sent += static_cast<size_t>(count);
     else if (count < 0 && errno == EINTR)

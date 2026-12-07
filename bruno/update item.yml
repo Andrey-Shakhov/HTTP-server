@@ -1,0 +1,27 @@
+info:
+  name: update item
+  type: http
+  seq: 8
+
+http:
+  method: PUT
+  url: http://localhost:8080/items/1
+  headers:
+    - name: Connection
+      value: close
+  body:
+    type: json
+    data: |-
+      {
+        "name":"new_book",
+        "value":50,
+        "version":1
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
