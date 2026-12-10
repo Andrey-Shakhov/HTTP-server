@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <sys/epoll.h>
 namespace net {
 
 volatile std::sig_atomic_t stop = 0;
@@ -28,26 +29,17 @@ void InstallSignalHandler() {
   }
 }
 
-bool SendAll(int fd, const std::string &data) {
-  std::size_t sent = 0;
-  while (sent < data.size()) {
-    const ssize_t count = send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
-    if (count > 0)
-      sent += static_cast<size_t>(count);
-    else if (count < 0 && errno == EINTR)
-      continue;
-    else {
-      return false;
-    }
-  }
-  return true;
-}
 
 Server::Server(server::Config config, const http::Router &router)
     : config_(config), router_(router) {}
+
+Server::~Server(){
+  Clean();
+}
+
 void Server::Run() {
   InstallSignalHandler();
-  int listener_fd = socket(AF_INET, SOCK_STREAM, 0);
+  int listener_fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
   int yes = 1;
   if (setsockopt(listener_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(int)) ==
       -1) {
@@ -66,63 +58,99 @@ void Server::Run() {
     perror("listen");
     exit(1);
   }
-  std::cout << "Listening on port: " << config_.port << '\n';
-  while (!stop) {
-    int client_fd = accept(listener_fd, nullptr, nullptr);
-    if (client_fd == -1) {
-      if (errno == EINTR) {
-        continue;
-      }
-      perror("accept");
-      break;
-    }
-    ServeClient(client_fd);
-    close(client_fd);
+  epoll_fd = epoll_create1(EPOLL_CLOEXEC);
+  if (epoll_fd == -1){
+    perror("epoll");
+    exit(1);
   }
+  if (SetEvents(listener_fd, EPOLL_CTL_ADD, EPOLLIN) == -1){
+    perror("epoll ctl");
+    exit(1);
+  }
+
+  std::cout << "Listening on port: " << config_.port << '\n';
+  epoll_event events[256];
+  while (!stop) {
+  int count = epoll_wait(epoll_fd, events, 256, 1000);
+  if (count==-1){
+    if (errno==EINTR) continue;
+    perror("epoll wait");
+    exit(1);
+  }
+  for (int i=0; i<count && !stop; i++){
+    int fd = events[i].data.fd;
+    std::uint32_t flags = events[i].events;
+    if (fd==listener_fd){
+      if (flags & EPOLLIN){
+        AcceptClient();
+      }
+      else if (flags & (EPOLLERR | EPOLLHUP)){
+        perror("listener error");
+        exit(1);
+      }
+      continue;
+    }
+    if (!clients_.contains(fd)) continue;
+    if (flags & (EPOLLERR | EPOLLHUP)) CloseClient(fd);
+    else if(flags & EPOLLOUT) WriteClient(fd);
+    else if(flags & (EPOLLIN | EPOLLRDHUP)) ReadClient(fd);
+
+  }
+  }
+  Clean();
   if (stop == SIGINT) {
     std::cout << "\nSIGINT received\n";
   } else if (stop == SIGTERM) {
     std::cout << "\nSIGTERM received\n";
   }
-  close(listener_fd);
 }
-void Server::ServeClient(int client_fd) {
-  std::string buffer;
-  char chunk[4096];
-  while (true) {
-    while (!buffer.empty()) {
-      const http::ParseResult parsed = http::Parser::Parse(buffer);
-      if (parsed.status == http::ParseStatus::Incomplete) {
-        break;
-      }
-      if (parsed.status == http::ParseStatus::BadRequest) {
-        http::Response response =
-            http::Response::Json(400, R"({"error":"Bad Request"})");
-        SendAll(client_fd, response.Serialize(false));
-        return;
-      }
-      const bool keep_alive = parsed.request.keep_alive && !stop;
-      std::cout << parsed.request.method + parsed.request.path << '\n';
-      http::Response response = router_.Handle(parsed.request);
-      if (!SendAll(client_fd, response.Serialize(keep_alive))) {
-        return;
-      }
-      buffer.erase(0, parsed.bytes_consumed);
-      if (!keep_alive)
-        return;
-    }
-    if (stop)
-      return;
-    const ssize_t received = recv(client_fd, chunk, sizeof(chunk), 0);
-    if (received > 0) {
-      buffer.append(chunk, static_cast<size_t>(received));
-    } else if (received == 0) {
-      return;
-    } else if (!stop && received == -1 && errno == EINTR) {
-      continue;
-    } else {
-      return;
-    }
+
+int Server::SetEvents(int fd, int operation, std::uint32_t events){
+  epoll_event event{};
+  event.events = events;
+  event.data.fd = fd;
+  return epoll_ctl(epoll_fd, operation, fd, &event);
+}
+
+void Server::AcceptClient(){
+  int fd = accept4(listener_fd, nullptr, nullptr, SOCK_NONBLOCK);
+  if (fd == -1) {
+    if (errno == EAGAIN || errno==EINTR || errno==EWOULDBLOCK) return;
+    perror("accept");
+    exit(1);
+  }
+  try{
+    clients_.try_emplace(fd);
+  }
+  catch (...){
+    close(fd);
+    throw;
+  }
+  if (SetEvents(fd, EPOLL_CTL_ADD, EPOLLIN | EPOLLRDHUP) == -1){
+    perror("epoll ctl");
+    CloseClient(fd);
   }
 }
-} // namespace net
+
+void Server::ReadClient(int fd){
+  Connection& connection = clients_.at(fd);
+  char chunk[4096];
+  ssize_t received  = recv(fd, chunk, sizeof(chunk),0);
+  if (received==0){
+    CloseClient(fd);
+    return;
+  }
+  if (received==-1){
+    if (errno == EAGAIN || errno==EINTR || errno==EWOULDBLOCK) return;
+    CloseClient(fd);
+  }
+  connection.input.append(chunk, received);
+  PrepareResponse(connection);
+  if (!connection.output.empty()){
+    if (SetEvents(fd, EPOLL_CTL_MOD, EPOLLOUT)==-1) CloseClient(fd);
+  }
+}
+
+
+
+}
