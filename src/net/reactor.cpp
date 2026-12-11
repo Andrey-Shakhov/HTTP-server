@@ -39,7 +39,7 @@ Server::~Server(){
 
 void Server::Run() {
   InstallSignalHandler();
-  int listener_fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+  listener_fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
   int yes = 1;
   if (setsockopt(listener_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(int)) ==
       -1) {
@@ -151,6 +151,68 @@ void Server::ReadClient(int fd){
   }
 }
 
+void Server::PrepareResponse(Connection& connection){
+  if (connection.input.empty()) return;
+  const http::ParseResult parsed = http::Parser::Parse(connection.input);
+  if (parsed.status==http::ParseStatus::Incomplete) return;
+  if (parsed.status == http::ParseStatus::BadRequest){
+    http::Response response = http::Response::Json(400, R"({"error":"Bad Request"})");
+    connection.output = response.Serialize(false);
+    connection.close_after_write = true;
+    connection.sent=0;
+    return;
+  }
+  bool keep_alive = parsed.request.keep_alive && !stop;
+  // std::cout<<parsed.request.method<<' '<<parsed.request.path<<'\n';
+  http::Response response = router_.Handle(parsed.request);
+  connection.output = response.Serialize(keep_alive);
+  connection.sent=0;
+  connection.close_after_write=!keep_alive;
+  connection.input.erase(0,parsed.bytes_consumed);
+}
+void Server::WriteClient(int fd){
+  Connection& connection = clients_.at(fd);
+  ssize_t sent = send(fd, connection.output.data()+connection.sent, connection.output.size()-connection.sent, MSG_NOSIGNAL);
+  if (sent ==-1){
+    if (errno == EAGAIN || errno==EINTR || errno==EWOULDBLOCK) CloseClient(fd);
+    return;
+  }
+  if (sent==0){
+    CloseClient(fd);
+    return;
+  }
+  connection.sent+=sent;
+  if (connection.sent<connection.output.size()) return;
+  if (connection.close_after_write){
+    CloseClient(fd);
+    return;
+  }
+  connection.output.clear();
+  connection.sent=0;
+  PrepareResponse(connection);
+  if (connection.output.empty()){
+    if (SetEvents(fd, EPOLL_CTL_MOD, EPOLLIN | EPOLLRDHUP)==-1) CloseClient(fd);
+  }
+}
+void Server::CloseClient(int fd){
+  epoll_ctl(epoll_fd, EPOLL_CTL_DEL, fd, nullptr);
+  close(fd);
+  clients_.erase(fd);
+}
 
+void Server::Clean(){
+  for (const auto& client: clients_){
+    close(client.first);
+  }
+  clients_.clear();
+  if (listener_fd != -1){
+    close(listener_fd);
+    listener_fd=-1;
+  }
+  if (epoll_fd != -1){
+    close(epoll_fd);
+    epoll_fd=-1;
+  }
+}
 
 }

@@ -10,7 +10,7 @@ class Server {
 public:
   Server(server::Config config, const http::Router &router);
   void Run();
-  ~Server() = default;
+  ~Server();
 
 private:
   struct Connection
