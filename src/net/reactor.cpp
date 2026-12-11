@@ -143,6 +143,7 @@ void Server::ReadClient(int fd){
   if (received==-1){
     if (errno == EAGAIN || errno==EINTR || errno==EWOULDBLOCK) return;
     CloseClient(fd);
+    return;
   }
   connection.input.append(chunk, received);
   PrepareResponse(connection);
@@ -174,7 +175,8 @@ void Server::WriteClient(int fd){
   Connection& connection = clients_.at(fd);
   ssize_t sent = send(fd, connection.output.data()+connection.sent, connection.output.size()-connection.sent, MSG_NOSIGNAL);
   if (sent ==-1){
-    if (errno == EAGAIN || errno==EINTR || errno==EWOULDBLOCK) CloseClient(fd);
+    if (errno == EAGAIN || errno==EINTR || errno==EWOULDBLOCK) return;
+    CloseClient(fd);
     return;
   }
   if (sent==0){
